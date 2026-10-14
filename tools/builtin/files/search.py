@@ -1074,7 +1074,7 @@ class Searcher:
         rg_executable = self.shell.resolve_command('rg')
         if not rg_executable:
             return None
-        rg = self._quote_executable(rg_executable)
+        rg = self._rg_command(rg_executable)
         has_meta = bool(re.search(r"[.\[\](){}?*+^$\\|]", pattern))
         glob_expr = (" " + " ".join(_rg_name_filter_words(file_glob, self.shell.quote))) if file_glob else ""
         for flags, template in self._ZERO_MATCH_PROBES:
@@ -1098,6 +1098,11 @@ class Searcher:
                 return ZeroMatchHint(template, tuple(hits))
         return None
 
+    def _rg_command(self, rg_executable: str) -> str:
+        """How every rg call here starts. ``--no-config``: a personal RIPGREP_CONFIG_PATH (``--color=always``,
+        ``--smart-case``, ``--glob=!x``) garbles the parsed output or hides files, which reads as "no matches"."""
+        return f"{self._quote_executable(rg_executable)} --no-config"
+
     def hidden_match_counts(self, pattern: str, path: str, file_glob: Optional[str]) -> Optional[dict[str, int]]:
         """Matching-line count per file with hidden and gitignored files included (heavyweight
         trees still pruned), from one bounded count-only rg run; None without rg or past the bound.
@@ -1108,7 +1113,7 @@ class Searcher:
             return None
         path = self.shell.expand_path(path)  # the same backend root the primary search used (~ included)
         glob_expr = f" --glob {self.shell.quote(file_glob)}" if file_glob else ""
-        words = [self._quote_executable(rg_executable), "--hidden --no-ignore --count --with-filename",
+        words = [self._rg_command(rg_executable), "--hidden --no-ignore --count --with-filename",
                  _rg_crlf_flag(pattern),
                  f"{glob_expr} {self._search_prune_glob_args()}",
                  "-e", self.shell.quote(pattern, translate_path=False), "--", self.shell.quote_native(path)]
@@ -1422,7 +1427,7 @@ class Searcher:
             capability_error = self._modified_rg_capability_error(rg_executable)
             if capability_error:
                 return SearchResult(error=capability_error)
-        rg = self._quote_executable(rg_executable)
+        rg = self._rg_command(rg_executable)
         sort_arg = " --sortr=modified" if order == "modified" else ""
         root_args = " ".join(self.shell.quote_native(root) for root in command_roots)
         cd_prefix = f"cd {self.shell.quote(scoped_common)} && " if scoped_common else ""
@@ -1559,7 +1564,7 @@ class Searcher:
         rg_executable = rg_executable or self.shell.resolve_command("rg")
         if not rg_executable:
             return SearchResult(error="Content search requires ripgrep (rg).")
-        cmd_parts = [self._quote_executable(rg_executable), "--line-number", "--no-heading", "--with-filename"]
+        cmd_parts = [self._rg_command(rg_executable), "--line-number", "--no-heading", "--with-filename"]
         # Giant-single-line containment (cline#13525): a match inside a multi-MB
         # single-line dump makes rg emit the ENTIRE line (``head -n`` counts lines).
         # --max-columns bounds each printed line at the rg layer; --max-columns-preview
@@ -1613,7 +1618,7 @@ class Searcher:
             return
         half = (_PREVIEW_CHARS - 6) // 2
         span = CONTEXT_CHARS  # bytes on each side: what is not shown tells whether a cut goes through a secret
-        rg, pat = self._quote_executable(rg_executable), self.shell.quote(pattern, translate_path=False)
+        rg, pat = self._rg_command(rg_executable), self.shell.quote(pattern, translate_path=False)
         reads = []
         for m in long_rows:
             path, rg_path = self.shell.quote(m.path), self.shell.quote_native(m.path)  # rg is native
