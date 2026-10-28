@@ -1,5 +1,5 @@
-import { Box, Link, stringWidth, Text } from '@hermes/ink'
-import { Fragment, memo, type ReactNode, useMemo } from 'react'
+import { Box, Link, stringWidth, Text, wrapAnsi } from '@hermes/ink'
+import { Children, cloneElement, Fragment, isValidElement, memo, type ReactElement, type ReactNode, useMemo } from 'react'
 
 import { ensureEmojiPresentation } from '../lib/emoji.js'
 import { normalizeExternalUrl } from '../lib/externalLink.js'
@@ -774,6 +774,54 @@ function MdInline({ color, t, text }: { color?: string; t: Theme; text: string }
       {parts.length ? parts : text}
     </Text>
   )
+}
+
+type InlineLeaf = { style: (text: ReactNode) => ReactNode; text: string }
+
+/** What `MdInline` draws, as runs of plain text each with the elements that style it. */
+const inlineLeaves = (node: ReactNode, style: InlineLeaf['style'] = text => text): InlineLeaf[] =>
+  Children.toArray(node).flatMap(child => {
+    if (!isValidElement(child)) {
+      return [{ style, text: String(child) }]
+    }
+
+    const el = child as ReactElement<{ children?: ReactNode }>
+
+    return el.type === MdInline
+      ? inlineLeaves(MdInline(el.props as Parameters<typeof MdInline>[0]), style)
+      : inlineLeaves(el.props.children, text => style(cloneElement(el, {}, text)))
+  })
+
+/**
+ * One line of inline Markdown wrapped to `width`: each row's plain text and what to draw. Wrapping the
+ * drawn text, not the source, keeps a bold run or a link whole when it crosses a row.
+ */
+export function mdInlineRows(line: string, width: number, t: Theme): { node: ReactNode; text: string }[] {
+  // wrapAnsi normalizes to NFC and reads escapes; the offsets below need its text to equal ours.
+  const source = sanitizeTerminalText(line.replace(/\t/g, '  ')).normalize()
+  const leaves = inlineLeaves(<MdInline t={t} text={source} />)
+  const plain = leaves.map(leaf => leaf.text).join('')
+  let from = 0
+
+  return wrapAnsi(plain, Math.max(1, width), { hard: true, trim: false })
+    .split('\n')
+    .map((text, row) => {
+      from += row && plain[from] === '\n' ? 1 : 0 // a `<br>`, not a wrap
+      const to = from + text.length
+      let at = 0
+
+      const node = leaves.map((leaf, k) => {
+        const start = at
+        at += leaf.text.length
+        const part = leaf.text.slice(Math.max(0, from - start), Math.max(0, to - start))
+
+        return part ? <Fragment key={k}>{leaf.style(part)}</Fragment> : null
+      })
+
+      from = to
+
+      return { node, text }
+    })
 }
 
 // Cross-instance parsed-children cache: useMemo's per-instance cache dies

@@ -1,6 +1,6 @@
 import { Box, Text, useInput, useStdout, wrapAnsi } from '@hermes/ink'
 import { useStore } from '@nanostores/react'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 
 import { $clarifyPages, $writingPastCard } from '../app/overlayStore.js'
 import { messages } from '../i18n/runtime.js'
@@ -10,6 +10,7 @@ import { clarifyAnswerText, clarifyRevisitState } from '../lib/text.js'
 import type { Theme } from '../theme.js'
 import type { ApprovalReq, ClarifyReq, ConfirmReq } from '../types.js'
 
+import { mdInlineRows } from './markdown.js'
 import { chipRowProps } from './overlayPrimitives.js'
 import { TextInput } from './textInput.js'
 
@@ -570,14 +571,17 @@ export function ClarifyPrompt({ cols = 80, onCancel, onQuestionAnswer, req, t }:
   // other questions (one line each until Tab selects them), saved answers, choices, page line, footer.
   const rowWidth = Math.max(20, cols - 4)
 
+  // Models write questions and choices in Markdown: draw **bold**, `code` and links, not the markers.
   const questionLines = (activeQuestion?.question ?? '')
     .split('\n')
-    .flatMap(line => wrapAnsi(line, Math.max(20, cols - 6), { hard: true, trim: false }).split('\n'))
+    .flatMap(line => mdInlineRows(line, Math.max(20, cols - 6), t))
+
+  const choiceRows = activeChoices.map(c => c.split('\n').flatMap(line => mdInlineRows(line, Infinity, t)))
 
   const choiceLabels =
     typing || activeChoices.length === 0
       ? [`> ${custom}`]
-      : [...activeChoices, T.prompt.clarify.other].map((c, ci) => `▸ ${multi ? '[ ] ' : ''}${ci + 1}. ${c}`)
+      : [...choiceRows.map(rows => rows.map(row => row.text).join('\n')), T.prompt.clarify.other].map((c, ci) => `▸ ${multi ? '[ ] ' : ''}${ci + 1}. ${c}`)
 
   const savedAnswerRows = questions.reduce((n, q) => {
     const answer = answers[q.qid]
@@ -738,7 +742,7 @@ export function ClarifyPrompt({ cols = 80, onCancel, onQuestionAnswer, req, t }:
                 {questionLines.slice(qStart, qEnd).map((line, li) => (
                   <Text bold color={t.color.text} key={li} wrap="truncate-end">
                     {li === 0 ? `${marker} ` : '  '}
-                    {line || ' '}
+                    {line.text ? line.node : ' '}
                   </Text>
                 ))}
 
@@ -748,7 +752,7 @@ export function ClarifyPrompt({ cols = 80, onCancel, onQuestionAnswer, req, t }:
               </>
             ) : (
               <Text color={t.color.muted} wrap="truncate-end">
-                {marker} {q.question.split('\n')[0]}
+                {marker} {mdInlineRows(q.question.split('\n')[0]!, Infinity, t)[0]!.node}
               </Text>
             )}
 
@@ -781,7 +785,13 @@ export function ClarifyPrompt({ cols = 80, onCancel, onQuestionAnswer, req, t }:
                       <Text color={t.color.muted} {...chipRowProps(t, sel === ci)}>
                         {sel === ci ? '▸ ' : '  '}
                         {multi && ci < activeChoices.length ? (picked.includes(c) ? '[x] ' : '[ ] ') : ''}
-                        {ci + 1}. {c}
+                        {ci + 1}.{' '}
+                        {choiceRows[ci]?.map((row, ri) => (
+                          <Fragment key={ri}>
+                            {ri ? '\n' : ''}
+                            {row.node}
+                          </Fragment>
+                        )) ?? c}
                       </Text>
                     </Text>
                   ))}
