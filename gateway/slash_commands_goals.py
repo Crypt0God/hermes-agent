@@ -7,6 +7,7 @@ import asyncio
 import logging
 
 from agent.i18n import t
+from gateway.owner_privacy import forkable_agent
 from gateway.platforms.event import MessageEvent, MessageType
 
 # Log-record parity with gateway/run.py and the origin module.
@@ -167,7 +168,7 @@ class GatewayGoalCommandsMixin:
             return None, None, t(f"gateway.{verb}.unavailable")
         if quick_key in self._running_agents:
             return quick_key, None, t("gateway.shared.agent_running_retry_later", command=verb)
-        agent = self._cached_agent_for(quick_key)
+        agent = forkable_agent(self, event.source, quick_key)
         if agent is None:
             return quick_key, None, t(f"gateway.{verb}.nothing_yet")
         return quick_key, agent, None
