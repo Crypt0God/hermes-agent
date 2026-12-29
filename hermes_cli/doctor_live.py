@@ -194,7 +194,8 @@ def _run_one(name: str, fn: Callable[[], ProbeResult], issues: list[str]) -> Pro
         result = ProbeResult(name, "fail", f"(timed out: {format_probe_error(exc, *_live_probe_secrets())})")
     except Exception as exc:
         msg = format_probe_error(exc, *_live_probe_secrets())
-        result = ProbeResult(name, "fail", f"(timed out: {msg})" if "time" in msg.lower() else f"({msg})")
+        timed_out = "time" in (str(exc) or type(exc).__name__).lower()  # not msg: masking can remove the word
+        result = ProbeResult(name, "fail", f"(timed out: {msg})" if timed_out else f"({msg})")
     _report(result, issues)
     return result
 
