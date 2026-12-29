@@ -44,7 +44,10 @@ def test_agent_build_arms_only_consented_profile_policy(tmp_path, monkeypatch):
                 agent = server._make_agent(label, label, context_cwd_is_launch_artifact=False)
                 assert agent is not None
                 block = plugins.get_pre_tool_call_block_message('write_file', {'path': str(tmp_path / 'protected'), 'content': 'x'})
-                assert block == (None if label == 'unapproved' else label)
+                if label == 'unapproved':  # a fail_closed guard nobody approved blocks its tool, without running
+                    assert 'not approved for this profile' in block and str(tmp_path / label / 'guard.py') in block
+                else:
+                    assert block == label
                 assert plugins.get_pre_tool_call_block_message('read_file', {'path': str(tmp_path / 'protected')}) is None
             finally:
                 reset_hermes_home_override(token)

@@ -48,6 +48,11 @@ def _messages():
     return [r["message"] for r in results if isinstance(r, dict) and r.get("action") == "block"]
 
 
+def _unapproved(messages):
+    """The fail-closed guard did not run: its stand-in blocked the call."""
+    return len(messages) == 1 and "not approved for this profile" in messages[0]
+
+
 def test_a_routed_homes_guard_runs_on_its_first_tool_call(guarded_home):
     assert any(m.startswith(f"guarded:{guarded_home}") for m in _messages())
 
@@ -61,9 +66,9 @@ def test_a_guard_approved_later_arms_without_a_restart(guarded_home):
     allowlist = guarded_home / "shell-hooks-allowlist.json"
     approved = allowlist.read_text(encoding="utf-8")
     allowlist.write_text('{"approvals": []}', encoding="utf-8")
-    assert _messages() == []
+    assert _unapproved(_messages())
     allowlist.write_text(approved, encoding="utf-8")
-    assert len(_messages()) == 1
+    assert _messages() == [f"guarded:{guarded_home}:unset"]
 
 
 def test_the_guard_never_sees_the_launch_profiles_name(guarded_home, monkeypatch):
@@ -134,8 +139,8 @@ def test_a_config_emptied_mid_save_keeps_the_guard(guarded_home, tmp_path, monke
 def test_a_read_error_on_the_first_call_is_retried(guarded_home, monkeypatch):
     with monkeypatch.context() as patched:
         patched.setattr(registry, "_read_allowlist", lambda: ({"approvals": []}, False))
-        assert _messages() == []
-    assert len(_messages()) == 1
+        assert _unapproved(_messages())
+    assert _messages() == [f"guarded:{guarded_home}:unset"]
 
 
 def test_a_guard_added_while_the_config_cannot_be_read_arms_on_the_next_call(guarded_home, monkeypatch):
@@ -207,10 +212,10 @@ def test_a_command_named_by_the_profiles_own_env_arms_once_that_is_bound(guarded
     monkeypatch.delenv("GUARD_DIR", raising=False)
     config = guarded_home / "config.yaml"
     config.write_text(config.read_text(encoding="utf-8-sig").replace(str(guarded_home), "${GUARD_DIR}"), encoding="utf-8")
-    assert _messages() == []  # the home alone: the command names no approved script yet
+    assert _unapproved(_messages())  # the home alone: the command names no approved script yet
     token = set_secret_scope({"GUARD_DIR": str(guarded_home)}, profile_home=str(guarded_home))
     try:
-        assert len(_messages()) == 1
+        assert _messages() == [f"guarded:{guarded_home}:unset"]
     finally:
         reset_secret_scope(token)
 
