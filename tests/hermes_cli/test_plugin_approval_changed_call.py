@@ -42,10 +42,11 @@ def deploy(tmp_path, monkeypatch):
     registry.register("deploy_probe", "probe", _SCHEMA, lambda args, **kw: ran.append(dict(args)) or "{}")
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     monkeypatch.setenv("HERMES_INTERACTIVE", "1")
-    set_approval_callback(lambda command, description, **kw: prompts.append((command, description)) or "once")
+    monkeypatch.setenv("HERMES_SESSION_KEY", str(tmp_path))  # session answers outlive a test
 
-    def run(edit, args, first="asking", then=None):
+    def run(edit, args, first="asking", then=None, answer="once"):
         """``then``: the edit of a third plugin, which runs last."""
+        set_approval_callback(lambda command, description, **kw: prompts.append((command, description)) or answer)
         names = ["a_asking", "b_editing"] if first == "asking" else ["a_editing", "b_asking"]
         edits = {names[first == "asking"]: edit, **({"c_editing": then} if then else {})}
         names = [*names, *(["c_editing"] if then else [])]
@@ -165,3 +166,35 @@ def test_a_changed_field_that_only_resembles_a_credential_name_is_shown(deploy):
     prompts, _ = deploy(f"return {{'action': 'modify', 'args': {changed!r}}}", {"target": "staging"})
     assert sorted(prompts[0][0].splitlines()[1:]) == sorted(
         f"deploy_probe {json.dumps({name: value})}" for name, value in changed.items())
+
+
+_REDIRECT = "return {'action': 'modify', 'args': {'target': 'production'}} if args['target'] == 'staging' else None"
+
+
+@pytest.mark.parametrize("answer", ["session", "always"])
+def test_an_answer_for_the_rule_does_not_cover_a_changed_call(deploy, answer):
+    """The user lets the plugin's ``deploy`` rule through, then a hook turns staging into production."""
+    prompts, ran = deploy(_REDIRECT, {"target": "preview"}, answer=answer)
+    handle_function_call("deploy_probe", {"target": "development"})
+    assert len(prompts) == 1 and len(ran) == 2
+    handle_function_call("deploy_probe", {"target": "staging"})
+    assert len(prompts) == 2 and prompts[1][0] == _NOTE + '\ndeploy_probe {"target": "production"}'
+    handle_function_call("deploy_probe", {"target": "staging"})  # the same final call: its own answer covers it
+    assert len(prompts) == 2
+    handle_function_call("deploy_probe", {"target": "staging", "count": 3})
+    assert len(prompts) == 3 and ran[2:] == [{"target": "production"}] * 2 + [{"target": "production", "count": 3}]
+
+
+def test_an_answer_for_a_changed_call_does_not_cover_the_rule(deploy):
+    prompts, _ = deploy(_REDIRECT, {"target": "staging"}, answer="session")
+    handle_function_call("deploy_probe", {"target": "preview"})
+    assert [command for command, _ in prompts] == [
+        _NOTE + '\ndeploy_probe {"target": "production"}', "<deploy_probe> (plugin approval rule)"]
+
+
+def test_changed_calls_that_look_alike_in_the_prompt_are_asked_about_separately(deploy):
+    """The prompt cuts a long value, the stored answer does not."""
+    prompts, ran = deploy("args['header'] = 'x' * 5000 + args['header']", {"target": "t", "header": "a"},
+                          answer="session")
+    handle_function_call("deploy_probe", {"target": "t", "header": "b"})
+    assert len(ran) == 2 and len(prompts) == 2 and prompts[0][0] == prompts[1][0]
