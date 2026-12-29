@@ -8,7 +8,7 @@ from typing import Optional
 from agent.i18n import t
 from gateway.media_repair import repair_explicit_computer_use_media_paths
 from gateway.platforms.base import BasePlatformAdapter
-from gateway.reply_images import SeenText, unseen_as_text
+from gateway.reply_images import seen_addresses, tag_addresses, unseen_as_text
 from gateway.session import SessionSource
 
 logger = logging.getLogger("gateway.run")
@@ -139,8 +139,8 @@ class GatewayBackgroundMixin:
                 from gateway.platforms.docker_media_paths import stage_docker_media
                 media_files, _ = await stage_docker_media(media_files, [], cleanup)
                 # Fresh conversation: its own messages are all this run has seen.
-                images, text_content = adapter.extract_images(
-                    unseen_as_text(adapter, response, SeenText.of(result.get("messages"))))
+                images, text_content = adapter.extract_images(unseen_as_text(
+                    adapter, response, seen_addresses(tag_addresses(response), result.get("messages"))))
             if text_content:
                 await adapter.send(chat_id=source.chat_id, content=header + text_content, metadata=_thread_metadata)
             elif not images and not media_files:
