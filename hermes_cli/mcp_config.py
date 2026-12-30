@@ -9,7 +9,7 @@ import re
 import shlex
 import sys
 import time
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from agent.i18n import t
 from hermes_cli.config import (
@@ -161,10 +161,10 @@ def redact_mcp_header_display(name: str, value: object) -> str:
     return "***"
 
 
-def _redact_probe_exception(exc: BaseException) -> Exception:
-    """Return a raise-able exception whose ``str()`` is safe to print."""
+def _redact_probe_exception(exc: BaseException, mask: Callable[[str], str] = str) -> Exception:
+    """Return a raise-able exception whose ``str()`` is safe to print; *mask* sees the original text first."""
     root = _unwrap_exception_group(exc)
-    safe = redact_mcp_probe_text(root)
+    safe = redact_mcp_probe_text(mask(str(root)))
     if safe == str(root) and isinstance(root, Exception):
         return root
     try:
@@ -439,13 +439,14 @@ def probe_connect_timeout(config: dict) -> float:
 
 def _probe_single_server(
     name: str, config: dict, connect_timeout: Optional[float] = None, *, details: Optional[dict] = None,
-    inventory: bool = True, dropped_out: Optional[dict] = None,
+    inventory: bool = True, dropped_out: Optional[dict] = None, mask: Callable[[str], str] = str,
 ) -> list[tuple[str, str]]:
     """Temporarily connect to one MCP server, list its tools, disconnect.
 
     Returns ``(tool_name, description)`` tuples; raises on connection failure. ``details`` is an
     out-param filled with ``initialized`` and, with ``inventory``, ``schema_chars``/``prompts``/``resources``
     so the return shape stays stable; ``dropped_out`` gets the tools the listing guard skipped.
+    ``mask`` hides the caller's known credentials in a connection error before the general redaction.
     """
     from hermes_cli.profiles_run_elsewhere import require_home_runs_here
     require_home_runs_here()
@@ -535,7 +536,7 @@ def _probe_single_server(
         with borrowed_mcp_loop():
             _run_on_mcp_loop(_probe, timeout=connect_timeout + PROBE_GRACE_SECONDS)
     except BaseException as exc:
-        redacted = _redact_probe_exception(exc)
+        redacted = _redact_probe_exception(exc, mask)
         with contextlib.suppress(Exception):
             redacted.interrupted = isinstance(exc, KeyboardInterrupt)  # ty: ignore[missing-attribute] -- read by the login
             redacted.failure_class = probe_failure_class(exc)
